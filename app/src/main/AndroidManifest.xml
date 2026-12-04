@@ -5,6 +5,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Разрешение работать в фоне: без него Android остановит VPN-сервис -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Специальный тип фонового сервиса для Android 14 и новее -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
+        android:minSdkVersion="34" />
+    <!-- Показ постоянного уведомления о работе VPN на Android 13 и новее -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".FastikApp"
         android:allowBackup="true"
@@ -23,6 +32,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- VPN-сервис. BIND_VPN_SERVICE разрешает системе подключить его к VPN.
+             exported=false: другие приложения не могут запускать его напрямую. -->
+        <service
+            android:name=".vpn.FastikVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
 
     </application>
 </manifest>

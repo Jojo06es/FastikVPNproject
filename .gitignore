@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Ядро Xray: тяжёлый бинарный файл, скачивается отдельно (см. app/libs/README.md)
+app/libs/*.aar
+!app/libs/README.md

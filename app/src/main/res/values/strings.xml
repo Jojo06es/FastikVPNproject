@@ -40,4 +40,17 @@
 
     <!-- Подпись значка обновления пинга для программ чтения с экрана -->
     <string name="cd_refresh_ping">Обновить пинг</string>
+
+    <!-- Уведомление VPN -->
+    <string name="vpn_channel_name">Состояние VPN</string>
+    <string name="vpn_notification_title">FastikVPN</string>
+    <string name="vpn_notification_text">VPN-подключение включено</string>
+    <string name="vpn_notification_stop">Отключить</string>
+
+    <!-- Сообщения об ошибках VPN -->
+    <string name="error_invalid_link">Не удалось прочитать настройки сервера</string>
+    <string name="error_tunnel">Не удалось создать защищённое подключение. Попробуйте включить VPN ещё раз</string>
+    <string name="error_core">Не удалось запустить ядро. Попробуйте перезапустить приложение</string>
+    <string name="error_server_unreachable">Сервер не отвечает. Попробуйте выбрать другой сервер</string>
+    <string name="error_unknown">Не удалось подключиться</string>
 </resources>

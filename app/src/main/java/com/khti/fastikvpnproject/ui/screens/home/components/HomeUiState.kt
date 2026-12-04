@@ -1,6 +1,7 @@
 package com.khti.fastikvpnproject.ui.screens.home.components
 
 import com.khti.fastikvpnproject.core.model.ConnectionState
+import com.khti.fastikvpnproject.core.model.VpnError
 
 // Всё, что нужно главному экрану, чтобы нарисоваться, собрано в одном объекте.
 // Экран ничего не хранит сам, он просто показывает этот объект.
@@ -24,5 +25,9 @@ data class HomeUiState(
     // Показана ли плашка с пингом справа от карточки IP
     val isPingVisible: Boolean = false,
 
-    val elapsedSeconds: Int = 0
+    // Сколько секунд длится текущая сессия. Приходит из VPN-сервиса
+    val elapsedSeconds: Int = 0,
+
+    // Текущая ошибка для показа пользователю. null, если ошибок нет
+    val error: VpnError? = null
 )

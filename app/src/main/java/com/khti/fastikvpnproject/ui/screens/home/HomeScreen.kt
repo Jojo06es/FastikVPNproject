@@ -20,23 +20,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khti.fastikvpnproject.core.constants.Dimens
 import com.khti.fastikvpnproject.core.model.ConnectionState
 import com.khti.fastikvpnproject.ui.screens.home.components.ConnectionStatusText
+import com.khti.fastikvpnproject.ui.screens.home.components.ErrorMessage
 import com.khti.fastikvpnproject.ui.screens.home.components.HomeUiState
 import com.khti.fastikvpnproject.ui.screens.home.components.IpInfoRow
 import com.khti.fastikvpnproject.ui.screens.home.components.VpnConnectButton
+
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Функция "запросить разрешения и подключиться". Когда все разрешения получены,
+    // вызывается viewModel.onConnectClick (включение VPN)
+    val requestConnect = rememberVpnPermissionRequest(onReady = viewModel::onConnectClick)
+
     HomeContent(
         state = state,
-        onConnectClick = viewModel::onConnectClick,
+        onConnectClick = {
+            if (state.connectionState == ConnectionState.DISCONNECTED) {
+                // Включение: сначала разрешения. Отключению разрешения не нужны
+                requestConnect()
+            } else {
+                viewModel.onConnectClick()
+            }
+        },
         onIpCardClick = viewModel::onIpCardClick,
         onPingRefreshClick = viewModel::onPingRefreshClick,
         modifier = modifier
     )
 }
+
 @Composable
 private fun HomeContent(
     state: HomeUiState,
@@ -77,6 +92,12 @@ private fun HomeContent(
                     Color.Transparent
                 }
             )
+
+            // Сообщение об ошибке появляется только при сбое и не занимает место заранее
+            ErrorMessage(
+                error = state.error,
+                modifier = Modifier.padding(top = Dimens.SpacingS)
+            )
         }
 
         IpInfoRow(
@@ -94,6 +115,7 @@ private fun HomeContent(
         )
     }
 }
+
 private fun formatTime(totalSeconds: Int): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60

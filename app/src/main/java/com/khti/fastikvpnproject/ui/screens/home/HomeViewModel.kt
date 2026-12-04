@@ -3,8 +3,10 @@ package com.khti.fastikvpnproject.ui.screens.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.khti.fastikvpnproject.core.model.ConnectionState
+import com.khti.fastikvpnproject.core.model.VpnError
 import com.khti.fastikvpnproject.domain.repository.IpRepository
 import com.khti.fastikvpnproject.ui.screens.home.components.HomeUiState
+import com.khti.fastikvpnproject.vpn.VpnController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,14 +16,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.random.Random
 
 // ViewModel главного экрана.
-// IP берётся из интернета по-настоящему, а вот подключение и пинг пока ИМИТАЦИЯ.
-// Репозиторий IP Hilt передаёт нам сам через конструктор.
+// Подключение, пинг и IP теперь НАСТОЯЩИЕ: экран лишь показывает то, что сообщает VPN-сервис.
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val ipRepository: IpRepository
+    private val ipRepository: IpRepository,
+    // Пульт управления VPN. Hilt подставляет его сам
+    private val vpnController: VpnController
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -31,19 +33,38 @@ class HomeViewModel @Inject constructor(
     // когда запускаем новое. Иначе результаты двух запросов перемешаются.
     private var ipJob: Job? = null
     private var pingJob: Job? = null
-    private var timerJob: Job? = null // <-- ДОБАВЛЕНО ДЛЯ ТАЙМЕРА
+    private var errorJob: Job? = null
 
     // init выполняется сразу при создании ViewModel: узнаём IP при запуске экрана
     init {
         refreshIp()
+
+        // Следим за состоянием VPN
+        viewModelScope.launch {
+            vpnController.state.collect { newState -> onVpnStateChanged(newState) }
+        }
+
+        // Следим за ошибками. Когда на табло появилась ошибка, показываем её
+        viewModelScope.launch {
+            vpnController.error.collect { error ->
+                if (error != null) showError(error)
+            }
+        }
+
+        // Следим за длительностью сессии. Данные собирает сервис, мы только показываем
+        viewModelScope.launch {
+            vpnController.sessionStats.collect { stats ->
+                _uiState.update { it.copy(elapsedSeconds = stats.elapsedSeconds.toInt()) }
+            }
+        }
     }
 
-    // Нажали на большую кнопку
+    // Нажали на большую кнопку (разрешения к этому моменту уже получены экраном)
     fun onConnectClick() {
         when (_uiState.value.connectionState) {
-            ConnectionState.DISCONNECTED -> connect()
-            ConnectionState.CONNECTED -> disconnect()
-            // Во время подключения нажатия игнорируем
+            ConnectionState.DISCONNECTED -> vpnController.connect()
+            ConnectionState.CONNECTED -> vpnController.disconnect()
+            // Пока идёт подключение, повторные нажатия игнорируем
             ConnectionState.CONNECTING -> Unit
         }
     }
@@ -62,57 +83,41 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun connect() {
-        _uiState.update { it.copy(connectionState = ConnectionState.CONNECTING) }
+    // Реакция на изменение состояния VPN. Состояние приходит из сервиса, а не придумывается здесь.
+    private fun onVpnStateChanged(newState: ConnectionState) {
+        val oldState = _uiState.value.connectionState
+        _uiState.update { it.copy(connectionState = newState) }
 
-        viewModelScope.launch {
-            // ИМИТАЦИЯ: делаем вид, что соединяемся с сервером
-            delay(CONNECT_DELAY_MS)
-
-            _uiState.update { it.copy(connectionState = ConnectionState.CONNECTED) }
-
-            // старт тайемера
-            startTimer()
-
-            // После подключения заново узнаём IP и замеряем пинг
-            refreshIp()
-            measurePing()
-        }
-    }
-
-    private fun disconnect() {
-        // Измерение пинга больше не нужно, отменяем его
-        pingJob?.cancel()
-        timerJob?.cancel() // <-- ОСТАНОВКА ТАЙМЕРА
-
-        _uiState.update {
-            it.copy(
-                connectionState = ConnectionState.DISCONNECTED,
-                pingMs = null,
-                isPingLoading = false,
-                elapsedSeconds = 0 // <-- СБРОС ВРЕМЕНИ
-            )
-        }
-
-        // После отключения снова узнаём IP
-        refreshIp()
-    }
-
-    // таймер
-    private fun startTimer() {
-        timerJob?.cancel() // на всякий случай отмена старого
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000) // Ждём 1 сек
-                _uiState.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+        when {
+            // VPN только что включился
+            newState == ConnectionState.CONNECTED && oldState != ConnectionState.CONNECTED -> {
+                refreshIp()
+                measurePing()
+            }
+            // VPN только что выключился
+            newState == ConnectionState.DISCONNECTED && oldState != ConnectionState.DISCONNECTED -> {
+                pingJob?.cancel()
+                _uiState.update {
+                    it.copy(pingMs = null, isPingLoading = false, elapsedSeconds = 0)
+                }
+                refreshIp()
             }
         }
     }
 
-    // Узнаём внешний IP из интернета
+    // Определяем, какой адрес показать на карточке.
+    // VPN включён: показываем адрес сервера. Своё приложение мы исключили из туннеля,
+    // поэтому запрос "какой у меня IP" из приложения показал бы адрес телефона, а не сервера.
+    // VPN выключен: спрашиваем настоящий IP телефона в интернете.
     private fun refreshIp() {
-        // Если предыдущий запрос ещё идёт, отменяем его
         ipJob?.cancel()
+
+        val serverAddress = vpnController.serverAddress.value
+        if (_uiState.value.connectionState == ConnectionState.CONNECTED && serverAddress != null) {
+            _uiState.update { it.copy(ipAddress = serverAddress, isIpLoading = false) }
+            return
+        }
+
         _uiState.update { it.copy(isIpLoading = true) }
 
         ipJob = viewModelScope.launch {
@@ -121,22 +126,41 @@ class HomeViewModel @Inject constructor(
             _uiState.update { it.copy(ipAddress = ip, isIpLoading = false) }
         }
     }
-    // ИМИТАЦИЯ измерения пинга: пауза случайной длины и случайное число.
+
+    // НАСТОЯЩИЙ замер пинга через ядро.
     private fun measurePing() {
         pingJob?.cancel()
         _uiState.update { it.copy(isPingLoading = true) }
 
         pingJob = viewModelScope.launch {
-            delay(Random.nextLong(PING_MIN_DELAY_MS, PING_MAX_DELAY_MS))
-            val ping = Random.nextInt(PING_MIN_MS, PING_MAX_MS + 1)
-            _uiState.update { it.copy(pingMs = ping, isPingLoading = false) }
+            // Result хранит либо число, либо ошибку. Обрабатываем оба случая
+            vpnController.measurePing()
+                .onSuccess { ms ->
+                    _uiState.update { it.copy(pingMs = ms, isPingLoading = false) }
+                }
+                .onFailure {
+                    // Замер не удался: значит, сервер не отвечает
+                    _uiState.update { it.copy(pingMs = null, isPingLoading = false) }
+                    showError(VpnError.SERVER_UNREACHABLE)
+                }
         }
     }
+
+    // Показывает ошибку на экране и через несколько секунд убирает её
+    private fun showError(error: VpnError) {
+        errorJob?.cancel()
+        _uiState.update { it.copy(error = error) }
+
+        errorJob = viewModelScope.launch {
+            delay(ERROR_SHOW_MS)
+            _uiState.update { it.copy(error = null) }
+            // Стираем ошибку и на общем табло, чтобы она не показалась снова
+            vpnController.clearError()
+        }
+    }
+
     private companion object {
-        const val CONNECT_DELAY_MS = 800L
-        const val PING_MIN_MS = 30
-        const val PING_MAX_MS = 150
-        const val PING_MIN_DELAY_MS = 400L
-        const val PING_MAX_DELAY_MS = 1200L
+        // Сколько секунд сообщение об ошибке висит на экране
+        const val ERROR_SHOW_MS = 6_000L
     }
 }
